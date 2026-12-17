@@ -640,11 +640,11 @@
       const selectedClsObj = state.classes.find(c => c.name === attFilterClass);
       const batches = ["All", ...(selectedClsObj ? selectedClsObj.batches : [...new Set(state.classes.flatMap(c => c.batches))])];
 
-      const filtered = state.students.filter(s => {
+      const filtered = sortStudentsByRoll(state.students.filter(s => {
         if (attFilterClass !== "All" && s.className !== attFilterClass) return false;
         if (attFilterBatch !== "All" && s.batch !== attFilterBatch) return false;
         return true;
-      });
+      }));
 
       const dayMap = state.attendance[attFilterDate] || {};
       const hwMap = state.homework[attFilterDate] || {};
@@ -656,8 +656,9 @@
       const hwYesCnt = filtered.filter(s => hwMap[s.id] === "yes").length;
       const hwNoCnt = filtered.filter(s => hwMap[s.id] === "no").length;
 
-      const rows = filtered.length
-        ? filtered.map(s => {
+      const sortedFiltered = sortStudentsByRoll(filtered);
+      const rows = sortedFiltered.length
+        ? sortedFiltered.map(s => {
             const st = dayMap[s.id] || "";
             const hw = hwMap[s.id] || "";
             const ov = getStudentOverallAttendance(s.id);
@@ -795,6 +796,20 @@
     }
 
     // ================= STUDENTS & BATCHES =================
+
+    function sortStudentsByRoll(list) {
+      return [...list].sort((a, b) => {
+        const clsCmp = String(a.className || "").localeCompare(String(b.className || ""), undefined, { numeric: true, sensitivity: "base" });
+        if (clsCmp !== 0) return clsCmp;
+        const ra = String(a.roll || "").trim();
+        const rb = String(b.roll || "").trim();
+        const na = parseInt(ra, 10);
+        const nb = parseInt(rb, 10);
+        if (!Number.isNaN(na) && !Number.isNaN(nb) && na !== nb) return na - nb;
+        return ra.localeCompare(rb, undefined, { numeric: true, sensitivity: "base" });
+      });
+    }
+
     function renderStudents(container) {
       const classes = ["All Classes", ...state.classes.map(c => c.name)];
       const selectedClsObj = state.classes.find(c => c.name === stuFilterClass);
@@ -1005,6 +1020,31 @@
 
       const uploadPanel = existing ? "" : `
         <div id="studentUploadPanel" class="space-y-3.5 ${initialMode === 'upload' ? '' : 'hidden'}">
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5 p-3 rounded-xl bg-teal-50/60 border border-teal-200/80">
+            <div>
+              <label class="block text-[10px] font-bold uppercase text-teal-800 mb-1">Assign Class</label>
+              <select id="upClassSel" onchange="updateUploadBatchOptions()" class="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs bg-white">
+                <option value="__auto__">From CSV / Auto</option>
+                ${state.classes.map(c => `<option value="${escapeHtml(c.name)}">${escapeHtml(c.name)}</option>`).join("")}
+              </select>
+            </div>
+            <div>
+              <label class="block text-[10px] font-bold uppercase text-teal-800 mb-1">Assign Sub-folder</label>
+              <select id="upBatchSel" class="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs bg-white">
+                <option value="__auto__">From CSV / Auto</option>
+              </select>
+            </div>
+            <div>
+              <label class="block text-[10px] font-bold uppercase text-teal-800 mb-1">Assign Group</label>
+              <select id="upGroupSel" class="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs bg-white">
+                <option value="__auto__">From CSV / General</option>
+                <option value="General">General</option>
+                <option value="Science">Science</option>
+                <option value="Humanities">Humanities</option>
+                <option value="Business Studies">Business Studies</option>
+              </select>
+            </div>
+          </div>
           <div class="rounded-xl border-2 border-dashed border-slate-300 bg-slate-50/80 p-5 text-center">
             <div class="mx-auto w-10 h-10 rounded-full bg-teal-50 text-teal-700 flex items-center justify-center mb-2">
               <i data-lucide="upload-cloud" class="w-5 h-5"></i>
@@ -1116,26 +1156,32 @@
               rows.push({
                 roll: obj.roll || obj.rollnumber || obj.id || "",
                 name: obj.name || obj.fullname || obj.studentname || "",
-                className: obj.classname || obj.class || state.classes[0].name,
-                batch: obj.batch || "Batch A",
+                className: obj.classname || obj.class || "",
+                batch: obj.subfolder || obj.batch || obj.section || "",
+                group: obj.group || obj.stream || "",
                 phone: obj.phone || obj.guardianphone || obj.mobile || "",
                 monthlyFee: Number(obj.monthlyfee || obj.fee || state.settings.defaultFee)
               });
             }
           }
 
-          pendingUploadStudents = rows
+          const chosenClass = document.getElementById("upClassSel") ? document.getElementById("upClassSel").value : "__auto__";
+          const chosenBatch = document.getElementById("upBatchSel") ? document.getElementById("upBatchSel").value : "__auto__";
+          const chosenGroup = document.getElementById("upGroupSel") ? document.getElementById("upGroupSel").value : "__auto__";
+
+          pendingUploadStudents = sortStudentsByRoll(rows
             .map((r, i) => ({
               id: "s_up_" + Date.now() + "_" + i,
               roll: String(r.roll || "").trim(),
               name: String(r.name || "").trim(),
-              className: String(r.className || r.class || state.classes[0].name).trim(),
-              batch: String(r.batch || "Batch A").trim(),
+              className: chosenClass !== "__auto__" ? chosenClass : String(r.className || r.class || state.classes[0].name).trim(),
+              batch: chosenBatch !== "__auto__" ? chosenBatch : String(r.batch || r.subfolder || r.section || "Batch A").trim(),
+              group: chosenGroup !== "__auto__" ? chosenGroup : String(r.group || "General").trim(),
               phone: String(r.phone || "").trim(),
               monthlyFee: Number.isFinite(Number(r.monthlyFee)) ? Math.max(0, Number(r.monthlyFee)) : Number(state.settings.defaultFee || 800),
               guardian: String(r.guardian || "Guardian").trim()
             }))
-            .filter(r => r.roll && r.name);
+            .filter(r => r.roll && r.name));
 
           if (!pendingUploadStudents.length) {
             preview.classList.remove("hidden");
@@ -1195,24 +1241,48 @@
       event.target.value = "";
     }
 
+    function updateUploadBatchOptions() {
+      const clsSel = document.getElementById("upClassSel");
+      const batchSel = document.getElementById("upBatchSel");
+      if (!clsSel || !batchSel) return;
+      const clsVal = clsSel.value;
+      if (clsVal === "__auto__") {
+        batchSel.innerHTML = `<option value="__auto__">From CSV / Auto</option>`;
+        return;
+      }
+      const clsObj = state.classes.find(c => c.name === clsVal);
+      const list = clsObj ? clsObj.batches : [];
+      batchSel.innerHTML = `<option value="__auto__">From CSV / Auto</option>` + list.map(b => `<option value="${escapeHtml(b)}">${escapeHtml(b)}</option>`).join("");
+    }
+
     function importUploadedStudents() {
       if (!pendingUploadStudents.length) return showToast("Please choose a valid CSV or JSON file first");
+      const chosenClass = document.getElementById("upClassSel") ? document.getElementById("upClassSel").value : "__auto__";
+      const chosenBatch = document.getElementById("upBatchSel") ? document.getElementById("upBatchSel").value : "__auto__";
+      const chosenGroup = document.getElementById("upGroupSel") ? document.getElementById("upGroupSel").value : "__auto__";
+
       pendingUploadStudents.forEach(st => {
-        let clsObj = state.classes.find(c => c.name.toLowerCase() === st.className.toLowerCase());
+        if (chosenClass !== "__auto__") st.className = chosenClass;
+        if (chosenBatch !== "__auto__") st.batch = chosenBatch;
+        if (chosenGroup !== "__auto__") st.group = chosenGroup;
+        let clsObj = state.classes.find(c => c.name.trim().toLowerCase() === st.className.trim().toLowerCase());
         if (!clsObj) {
-          clsObj = { id: "c_" + Date.now() + "_" + Math.floor(Math.random() * 1000), name: st.className, batches: [st.batch] };
+          clsObj = { id: "c_" + Date.now() + "_" + Math.floor(Math.random() * 1000), name: st.className.trim(), batches: [st.batch.trim()] };
           state.classes.push(clsObj);
-        } else if (!clsObj.batches.includes(st.batch)) {
-          clsObj.batches.push(st.batch);
+        } else {
+          const existingBatch = clsObj.batches.find(b => b.trim().toLowerCase() === st.batch.trim().toLowerCase());
+          if (!existingBatch) clsObj.batches.push(st.batch.trim());
+          else st.batch = existingBatch;
         }
         st.className = clsObj.name;
-        state.students.unshift(st);
+        state.students.push(st);
       });
+      state.students = sortStudentsByRoll(state.students);
       const count = pendingUploadStudents.length;
       pendingUploadStudents = [];
       saveState();
       closeModal();
-      showToast(`Imported ${count} student${count === 1 ? "" : "s"} successfully!`);
+      showToast(`Imported ${count} student${count === 1 ? "" : "s"} in roll order!`);
       renderCurrentTab();
     }
 
